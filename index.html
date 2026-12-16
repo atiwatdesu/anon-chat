@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Anon Chat — แชทไม่ระบุตัวตน</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262a33; --text: #e6e8ec;
+    --muted: #8a909c; --accent: #7c8cff; --me: #2b3260; --other: #1d2129;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, sans-serif; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; }
+  .hidden { display: none !important; }
+
+  #home { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  .card { width: 100%; max-width: 380px; text-align: center; }
+  .card h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -.5px; }
+  .card p { color: var(--muted); margin: 0 0 28px; }
+  .btn { display: block; width: 100%; padding: 13px; margin-bottom: 10px; }
+  .btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
+  .btn.ghost { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+  .join-row { display: flex; gap: 8px; margin-top: 18px; }
+  .join-row input { flex: 1; min-width: 0; }
+  input, textarea { font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; outline: none; }
+  input:focus, textarea:focus { border-color: var(--accent); }
+  .note { font-size: 12.5px; color: var(--muted); margin-top: 26px; }
+
+  #chat { height: 100dvh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header .room { font-weight: 600; cursor: pointer; }
+  header .online { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  header .online::before { content: ""; display: inline-block; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--dot, #facc15); margin-right: 6px; vertical-align: 1px; }
+  header .sp { flex: 1; }
+  .icon-btn { background: transparent; color: var(--muted); padding: 6px 10px; font-size: 13px;
+    border: 1px solid var(--line); white-space: nowrap; }
+  .icon-btn:hover { color: var(--text); }
+
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { max-width: min(78%, 560px); padding: 8px 12px; border-radius: 14px; background: var(--other);
+    align-self: flex-start; word-wrap: break-word; white-space: pre-wrap; }
+  .msg.me { align-self: flex-end; background: var(--me); }
+  .msg .who { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+  .msg .time { font-size: 11px; color: var(--muted); margin-left: 6px; font-weight: 400; }
+  .sys { align-self: center; color: var(--muted); font-size: 12.5px; padding: 2px 0; text-align: center; }
+
+  #typing { height: 20px; padding: 0 16px; color: var(--muted); font-size: 12.5px; }
+  form { display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--panel); }
+  textarea { flex: 1; resize: none; height: 44px; max-height: 120px; }
+  form button { background: var(--accent); color: #fff; padding: 0 18px; font-weight: 600; }
+  form button:disabled { opacity: .4; cursor: default; }
+  #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+    background: #333846; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 420px) { header { gap: 6px; padding: 10px 12px; } .icon-btn { padding: 5px 8px; font-size: 12px; } }
+</style>
+</head>
+<body>
+
+<section id="home">
+  <div class="card">
+    <h1>Anon Chat</h1>
+    <p>แชทแบบไม่ระบุตัวตน ไม่ต้องสมัคร ไม่เก็บข้อความ</p>
+    <button class="btn primary" id="newRoom">สร้างห้องส่วนตัว</button>
+    <button class="btn ghost" id="lobby">เข้าห้องรวม (lobby)</button>
+    <div class="join-row">
+      <input id="code" placeholder="รหัสห้อง" maxlength="32" autocomplete="off">
+      <button class="btn ghost" id="joinCode" style="width:auto;margin:0;padding:0 18px">เข้า</button>
+    </div>
+    <div class="note">ทุกคนได้ชื่อสุ่ม · คุยกันตรงระหว่างเบราว์เซอร์ (P2P) แบบเข้ารหัส<br>ข้อความหายเมื่อไม่มีใครอยู่ในห้อง</div>
+  </div>
+</section>
+
+<section id="chat" class="hidden">
+  <header>
+    <span class="room" id="roomName" title="กลับหน้าแรก"></span>
+    <span class="online" id="online">กำลังเชื่อมต่อ…</span>
+    <span class="sp"></span>
+    <button class="icon-btn" id="copy">แชร์ลิงก์</button>
+    <button class="icon-btn" id="rename">สุ่มชื่อ</button>
+  </header>
+  <div id="log" aria-live="polite"></div>
+  <div id="typing"></div>
+  <form id="form">
+    <textarea id="input" placeholder="พิมพ์ข้อความ…" maxlength="500" rows="1"></textarea>
+    <button id="send" disabled>ส่ง</button>
+  </form>
+</section>
+
+<div id="toast"></div>
+
+<script type="module">
+import { joinRoom } from "./vendor/trystero.js";
+
+const APP_ID = "atiwatdesu/anon-chat/v1";
+const MAX_LEN = 500, HISTORY = 50, RATE_COUNT = 5, RATE_WINDOW = 5000;
+const ROOM_RE = /^[a-z0-9-]{1,32}$/;
+const ANIMALS = ["แมว", "หมา", "นกฮูก", "เพนกวิน", "แพนด้า", "จิ้งจอก", "กระต่าย", "หมีขาว",
+  "ปลาวาฬ", "เต่า", "นากทะเล", "ช้าง", "ยีราฟ", "หมึก", "โลมา", "แรคคูน"];
+const COLORS = ["#f87171", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#38bdf8", "#818cf8", "#e879f9"];
+
+const $ = (id) => document.getElementById(id);
+const rnd = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+const randomProfile = () => ({ name: `${ANIMALS[rnd(ANIMALS.length)]}#${1000 + rnd(9000)}`, color: COLORS[rnd(COLORS.length)] });
+const randCode = () => Array.from({ length: 8 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[rnd(31)]).join("");
+const toast = (t) => { const el = $("toast"); el.textContent = t; el.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2000); };
+const clean = (s) => typeof s !== "string" ? "" :
+  s.replace(/[\u0000-\u0009\u000B-\u001F\u007F​-‏‪-‮]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_LEN);
+const safeColor = (c) => COLORS.includes(c) ? c : "#8a909c";
+const safeName = (n) => clean(String(n ?? "")).slice(0, 24) || "ไม่ทราบชื่อ";
+
+// ---------- หน้าแรก ----------
+const go = (room) => { location.hash = room; };
+$("newRoom").onclick = () => go(randCode());
+$("lobby").onclick = () => go("lobby");
+const joinCode = () => { const c = $("code").value.trim().toLowerCase();
+  ROOM_RE.test(c) ? go(c) : toast("รหัสห้องใช้ได้แค่ a-z 0-9 และ -"); };
+$("joinCode").onclick = joinCode;
+$("code").onkeydown = (e) => { if (e.key === "Enter") joinCode(); };
+$("roomName").onclick = () => { location.hash = ""; };
+window.addEventListener("hashchange", () => location.reload());
+
+const roomId = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+if (ROOM_RE.test(roomId)) startChat(roomId);
+
+// ---------- หน้าแชท ----------
+async function startChat(roomId) {
+  $("home").classList.add("hidden");
+  $("chat").classList.remove("hidden");
+  $("roomName").textContent = "# " + roomId;
+  document.title = roomId + " — Anon Chat";
+
+  const log = $("log"), input = $("input"), send = $("send");
+  const seen = new Set(), messages = [], names = new Map(), typers = new Map(), rate = new Map();
+  let me = randomProfile();
+
+  const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const fmt = (t) => new Date(t).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+
+  function msgEl(m) {
+    const el = document.createElement("div");
+    el.className = "msg" + (m.mine ? " me" : "");
+    const who = document.createElement("div");
+    who.className = "who"; who.style.color = m.color; who.textContent = m.name;
+    const time = document.createElement("span"); time.className = "time"; time.textContent = fmt(m.at);
+    who.appendChild(time);
+    const body = document.createElement("div"); body.textContent = m.text; // textContent กัน XSS
+    el.append(who, body);
+    el.dataset.at = m.at;
+    return el;
+  }
+  function addMsg(m) {
+    if (seen.has(m.id)) return;
+    seen.add(m.id);
+    messages.push(m); messages.sort((a, b) => a.at - b.at);
+    if (messages.length > HISTORY) messages.shift();
+    const stick = atBottom() || m.mine;
+    const el = msgEl(m);
+    // แทรกตามเวลา (ข้อความย้อนหลังจากเพื่อนอาจมาทีหลัง)
+    const after = [...log.querySelectorAll(".msg")].find((x) => +x.dataset.at > m.at);
+    after ? log.insertBefore(el, after) : log.appendChild(el);
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+  function addSys(t) {
+    const el = document.createElement("div"); el.className = "sys"; el.textContent = t;
+    log.appendChild(el); if (atBottom()) log.scrollTop = log.scrollHeight;
+  }
+  function renderTyping() {
+    const list = [...typers.keys()].map((id) => names.get(id)?.name).filter(Boolean);
+    $("typing").textContent = !list.length ? "" : list.length > 2 ? "หลายคนกำลังพิมพ์…" : list.join(", ") + " กำลังพิมพ์…";
+  }
+  function allowed(userId) { // กันสแปมฝั่งผู้รับ
+    const now = Date.now();
+    const arr = (rate.get(userId) || []).filter((t) => now - t < RATE_WINDOW);
+    if (arr.length >= RATE_COUNT) { rate.set(userId, arr); return false; }
+    arr.push(now); rate.set(userId, arr); return true;
+  }
+
+  addSys(`คุณคือ ${me.name}`);
+
+  let room;
+  try {
+    room = joinRoom({ appId: APP_ID, identity: "none", password: "anon:" + roomId }, roomId);
+  } catch (e) {
+    addSys("เชื่อมต่อไม่ได้: เบราว์เซอร์นี้อาจไม่รองรับ WebRTC"); return;
+  }
+  const self = await room.getSelf().catch(() => ({ userId: "self" }));
+  const myId = self.userId;
+
+  const profile = room.makeUserState("profile", me);
+  const chat = room.makeAction("chat");
+  const history = room.makeAction("history");
+  const typing = room.makeAction("typing");
+
+  function updateCount() {
+    const others = Object.keys(room.getUsers()).filter((id) => id !== myId).length;
+    $("online").textContent = (others + 1) + " คนออนไลน์";
+    $("online").style.setProperty("--dot", "#4ade80");
+  }
+  room.ready.then(() => { updateCount(); addSys("เชื่อมต่อแล้ว · ส่งลิงก์ห้องให้เพื่อนเพื่อเริ่มคุย"); })
+    .catch(() => addSys("เชื่อมต่อ relay ไม่ได้ ลองรีเฟรชหน้า"));
+
+  profile.onChange((p, { userId, removed }) => {
+    if (userId === myId) return;
+    if (removed || !p) return;
+    const old = names.get(userId);
+    const name = safeName(p.name);
+    names.set(userId, { name, color: safeColor(p.color) });
+    if (!old) addSys(`${name} เข้ามาในห้อง`);
+    else if (old.name !== name) addSys(`${old.name} เปลี่ยนชื่อเป็น ${name}`);
+    updateCount();
+  }, { replay: true });
+
+  room.onUserJoin(({ userId, peerId }) => {
+    if (userId === myId) return;
+    updateCount();
+    // ส่งข้อความย้อนหลังให้คนที่เพิ่งเข้ามา
+    if (messages.length) history.send(messages.map(({ mine, ...m }) => m), { target: peerId }).catch(() => {});
+  });
+  room.onUserLeave(({ userId }) => {
+    const n = names.get(userId);
+    if (n) addSys(`${n.name} ออกจากห้อง`);
+    names.delete(userId); typers.delete(userId); renderTyping();
+    updateCount();
+  });
+
+  chat.onMessage((d, { userId }) => {
+    if (!d || typeof d !== "object" || !allowed(userId)) return;
+    const text = clean(d.text); if (!text) return;
+    const who = names.get(userId) || { name: "ไม่ทราบชื่อ", color: "#8a909c" };
+    typers.delete(userId); renderTyping();
+    addMsg({ id: String(d.id).slice(0, 64), text, at: Date.now(), name: who.name, color: who.color });
+  });
+  history.onMessage((list) => {
+    if (!Array.isArray(list)) return;
+    const now = Date.now();
+    list.slice(-HISTORY).forEach((d) => {
+      const text = clean(d?.text); if (!text || !d.id) return;
+      const at = Math.min(Number(d.at) || now, now);
+      addMsg({ id: String(d.id).slice(0, 64), text, at, name: safeName(d.name), color: safeColor(d.color) });
+    });
+  });
+  typing.onMessage((on, { userId }) => {
+    clearTimeout(typers.get(userId));
+    if (on) typers.set(userId, setTimeout(() => { typers.delete(userId); renderTyping(); }, 4000));
+    else typers.delete(userId);
+    renderTyping();
+  });
+
+  // ---------- ส่งข้อความ ----------
+  let typingOn = false, typingTimer, mySent = [];
+  input.addEventListener("input", () => {
+    send.disabled = !input.value.trim();
+    input.style.height = "44px"; input.style.height = Math.min(input.scrollHeight, 120) + "px";
+    if (!typingOn) { typingOn = true; typing.send(true).catch(() => {}); }
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => { typingOn = false; typing.send(false).catch(() => {}); }, 1500);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("form").requestSubmit(); }
+  });
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    const text = clean(input.value); if (!text) return;
+    const now = Date.now();
+    mySent = mySent.filter((t) => now - t < RATE_WINDOW);
+    if (mySent.length >= RATE_COUNT) { toast("ส่งเร็วเกินไป รอสักครู่นะ"); return; }
+    mySent.push(now);
+    const id = crypto.randomUUID();
+    chat.send({ id, text }).catch(() => {});
+    addMsg({ id, text, at: now, name: me.name, color: me.color, mine: true });
+    input.value = ""; input.style.height = "44px"; send.disabled = true;
+    typingOn = false; typing.send(false).catch(() => {});
+  };
+  $("rename").onclick = () => {
+    me = randomProfile(); profile.set(me);
+    addSys(`คุณเปลี่ยนชื่อเป็น ${me.name}`);
+  };
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); toast("คัดลอกลิงก์แล้ว ส่งให้เพื่อนได้เลย"); }
+    catch { toast(location.href); }
+  };
+  window.addEventListener("pagehide", () => room.leave());
+}
+</script>
+</body>
+</html>
