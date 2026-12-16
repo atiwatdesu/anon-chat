@@ -123,7 +123,7 @@
         <input id="code" placeholder="รหัสห้อง" maxlength="32" autocomplete="off">
         <button class="btn ghost" id="joinCode" style="width:auto;margin:0;padding:0 18px">เข้า</button>
       </div>
-      <div class="note">เปิดได้หลายห้องพร้อมกันเป็นแท็บ · คุยกันตรงระหว่างเบราว์เซอร์ (P2P) แบบเข้ารหัส<br>ข้อความหายเองใน 15 วินาทีหลังอ่าน</div>
+      <div class="note">เปิดได้หลายห้องพร้อมกันเป็นแท็บ · เข้ารหัสด้วยรหัสห้องก่อนส่ง<br>ข้อความหายเองใน 15 วินาทีหลังอ่าน</div>
     </div>
   </section>
 
@@ -171,7 +171,7 @@
 <div id="toast"></div>
 
 <script type="module">
-import { joinRoom, getRelaySockets } from "./vendor/trystero.js";
+import { joinRoom, relayStatus } from "./relayroom.js";
 
 // ---------- โหมดตรวจปัญหา: เปิดด้วย ?debug=1 ----------
 const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -184,37 +184,23 @@ if (DEBUG) {
   const box = document.createElement("pre");
   box.style.cssText = "position:fixed;left:0;right:0;bottom:0;max-height:45vh;overflow:auto;margin:0;z-index:99;background:#000e;color:#9f9;font:11px/1.4 monospace;padding:8px;white-space:pre-wrap";
   document.body.appendChild(box);
-  // ทดสอบ WebRTC ในเครื่อง: ต่อ 2 connection หากันเอง และดูว่าได้ candidate แบบไหน
-  (async () => {
-    try {
-      const cfg = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
-      const a = new RTCPeerConnection(cfg), b = new RTCPeerConnection(cfg), types = new Set();
-      a.onicecandidate = (e) => { if (e.candidate) { types.add(e.candidate.type || e.candidate.candidate.split(" typ ")[1]?.split(" ")[0]); b.addIceCandidate(e.candidate); } };
-      b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
-      const ch = a.createDataChannel("t");
-      const opened = new Promise((res) => { ch.onopen = () => res("OPEN"); setTimeout(() => res("TIMEOUT"), 8000); });
-      await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
-      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
-      push("webrtc loopback: " + await opened + " candidates=" + [...types].join(","));
-    } catch (e) { push("webrtc error: " + e.message); }
-  })();
   setInterval(() => {
-    let socks = {}; try { socks = getRelaySockets(); } catch (e) { socks = { err: String(e) }; }
-    const st = Object.entries(socks).map(([u, w]) => `${["CONNECTING", "OPEN", "CLOSING", "CLOSED"][w?.readyState] ?? w}  ${u}`);
+    const st = Object.entries(relayStatus()).map(([u, ok]) => `${ok ? "OPEN  " : "CLOSED"}  ${u}`);
     const rs = [...(window.__rooms || new Map()).values()].map((r) => `room ${r.code}: ready=${r.ready} me=${r.myId?.slice(0, 8)} users=${JSON.stringify(Object.keys(r.room?.getUsers?.() || {}).map((x) => x.slice(0, 8)))} peers=${JSON.stringify(Object.keys(r.room?.getPeers?.() || {}).map((x) => x.slice(0, 8)))}`);
     box.textContent = ["[relays " + st.length + "]", ...st, "", ...rs, "", "[log]", ...dbgLog].join("\n");
   }, 1000);
 }
 
 const APP_ID = "atiwatdesu/anon-chat/v1";
-// relay ที่ใช้หากัน: กำหนดเองและต่อทุกตัว ทุกเครื่องจะได้ใช้ชุดเดียวกัน (ค่าเริ่มต้นสุ่มแค่ 4 ตัว ทำให้บางทีหากันไม่เจอ)
+// relay สาธารณะที่ใช้ส่งข้อความ (เข้ารหัสแล้ว) ส่งไปทุกตัวพร้อมกัน ตัวไหนล่มก็ยังใช้ได้
 const RELAYS = [
   "wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom",
   "wss://relay.nostr.net", "wss://yabu.me", "wss://relay.fundstr.me",
   "wss://relay.snort.social",
 ];
 const SITE = "นินทาชาวบ้าน";
-const MAX_IMG = 1_500_000; // ขนาดรูปสูงสุดที่ยอมรับ (ไบต์)
+const MAX_IMG = 400_000;   // ขนาดรูปสูงสุดที่ยอมรับ (ไบต์)
+const SEND_IMG = 160_000;  // ย่อรูปให้ไม่เกินนี้ก่อนส่ง (relay รับข้อความใหญ่ไม่ได้)
 const READ_TTL = 15000; // ข้อความหายหลังอ่านแล้ว 15 วินาที
 const MAX_LEN = 500, HISTORY = 50, RATE_COUNT = 5, RATE_WINDOW = 5000, MAX_TABS = 8;
 const ROOM_RE = /^[a-z0-9-]{1,32}$/;
@@ -421,9 +407,8 @@ function openRoom(code) {
 
   sys(`คุณคือ ${me.name}`);
   let room;
-  try { room = joinRoom({ appId: APP_ID, identity: "none", password: "anon:" + code,
-    relayConfig: { urls: RELAYS, redundancy: RELAYS.length, warnOnRelayFailure: DEBUG } }, code); }
-  catch { sys("เชื่อมต่อไม่ได้: เบราว์เซอร์นี้อาจไม่รองรับ WebRTC"); r.leave = () => {}; return r; }
+  try { room = joinRoom({ appId: APP_ID, password: "anon:" + code, relays: RELAYS }, code); }
+  catch { sys("เชื่อมต่อไม่ได้: เบราว์เซอร์นี้อาจเก่าเกินไป"); r.leave = () => {}; return r; }
   r.room = room;
   r.leave = () => { room.leave().catch(() => {}); };
 
@@ -607,14 +592,14 @@ async function compressImage(file) {
   let src;
   try { src = await createImageBitmap(file, { imageOrientation: "from-image" }); }
   catch { throw new Error("เปิดไฟล์รูปนี้ไม่ได้"); }
-  for (const [maxSide, q] of [[1600, 0.82], [1280, 0.75], [1024, 0.68], [800, 0.6]]) {
+  for (const [maxSide, q] of [[1280, 0.78], [1024, 0.72], [900, 0.66], [720, 0.6], [560, 0.55], [420, 0.5]]) {
     const k = Math.min(1, maxSide / Math.max(src.width, src.height));
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(src, 0, 0, c.width, c.height);
     const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", q));
-    if (blob && blob.size <= MAX_IMG * 0.9) { src.close?.(); return blob; }
+    if (blob && blob.size <= SEND_IMG) { src.close?.(); return blob; }
   }
   src.close?.(); throw new Error("รูปใหญ่เกินไป");
 }
