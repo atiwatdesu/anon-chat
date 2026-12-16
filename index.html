@@ -73,6 +73,15 @@
   .msg .who { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
   .msg .time { font-size: 11px; color: var(--muted); margin-left: 6px; font-weight: 400; }
   .msg .ttl { font-size: 11px; color: #fbbf24; margin-left: 6px; font-weight: 400; }
+  .msg img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; margin-top: 4px; cursor: zoom-in; background: #0004; min-width: 60px; min-height: 40px; }
+  #attach { background: var(--bg); border: 1px solid var(--line); color: var(--text); padding: 0 12px; font-size: 18px; font-weight: 400; }
+  #preview { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+  #preview img { height: 64px; max-width: 120px; object-fit: cover; border-radius: 8px; }
+  #preview span { flex: 1; color: var(--muted); font-size: 13px; }
+  #preview button { padding: 7px 14px; }
+  #chat.drag { outline: 2px dashed var(--accent); outline-offset: -8px; }
+  #viewer { position: fixed; inset: 0; z-index: 20; background: #000d; display: grid; place-items: center; cursor: zoom-out; }
+  #viewer img { max-width: 96vw; max-height: 92vh; border-radius: 8px; }
   .sys { align-self: center; color: var(--muted); font-size: 12.5px; padding: 2px 0; text-align: center; }
 
   #typing { height: 20px; padding: 0 16px; color: var(--muted); font-size: 12.5px; }
@@ -144,12 +153,21 @@
     </header>
     <div id="logs" aria-live="polite"></div>
     <div id="typing"></div>
+    <div id="preview" class="hidden">
+      <img id="previewImg" alt="">
+      <span id="previewInfo">ส่งรูปนี้ไหม?</span>
+      <button type="button" class="btn ghost" id="previewCancel" style="width:auto;margin:0">ยกเลิก</button>
+      <button type="button" class="btn primary" id="previewSend" style="width:auto;margin:0">ส่งรูป</button>
+    </div>
     <form id="form">
-      <textarea id="input" placeholder="พิมพ์ข้อความ… (หายใน 15 วิหลังอ่าน)" maxlength="500" rows="1"></textarea>
+      <button type="button" id="attach" title="แนบรูป (หรือวาง Ctrl+V / ลากรูปมาวาง)">📎</button>
+      <input type="file" id="file" accept="image/*" hidden>
+      <textarea id="input" placeholder="พิมพ์ข้อความ…" title="ข้อความหายใน 15 วินาทีหลังอ่าน" maxlength="500" rows="1"></textarea>
       <button id="send" disabled>ส่ง</button>
     </form>
   </section>
 </div>
+<div id="viewer" class="hidden"><img alt=""></div>
 <div id="toast"></div>
 
 <script type="module">
@@ -157,6 +175,7 @@ import { joinRoom } from "./vendor/trystero.js";
 
 const APP_ID = "atiwatdesu/anon-chat/v1";
 const SITE = "นินทาชาวบ้าน";
+const MAX_IMG = 1_500_000; // ขนาดรูปสูงสุดที่ยอมรับ (ไบต์)
 const READ_TTL = 15000; // ข้อความหายหลังอ่านแล้ว 15 วินาที
 const MAX_LEN = 500, HISTORY = 50, RATE_COUNT = 5, RATE_WINDOW = 5000, MAX_TABS = 8;
 const ROOM_RE = /^[a-z0-9-]{1,32}$/;
@@ -236,6 +255,7 @@ function renderTabs() {
 }
 
 function activate(code) {
+  if (code !== active && typeof clearPending === "function" && pendingImg) clearPending();
   active = code;
   for (const r of rooms.values()) r.log.classList.toggle("hidden", r.code !== code);
   if (code) {
@@ -302,7 +322,13 @@ function openRoom(code) {
     const time = document.createElement("span"); time.className = "time"; time.textContent = fmt(m.at); who.appendChild(time);
     const t = document.createElement("span"); t.className = "ttl"; who.appendChild(t);
     if (m.expiresAt) t.textContent = "⏱ " + left(m.expiresAt - Date.now()); else { t.classList.add("wait"); t.textContent = "• ยังไม่อ่าน"; }
-    const body = document.createElement("div"); body.textContent = m.text; // textContent กัน XSS
+    let body;
+    if (m.img) {
+      body = document.createElement("img"); body.alt = "รูปภาพ"; body.src = m.img;
+      body.onload = () => { if (stick) log.scrollTop = log.scrollHeight; };
+      body.onerror = () => { body.replaceWith(Object.assign(document.createElement("div"), { textContent: "[รูปเสียหาย]" })); };
+      body.onclick = () => openViewer(m.img);
+    } else { body = document.createElement("div"); body.textContent = m.text; } // textContent กัน XSS
     el.append(who, body);
     const after = [...log.querySelectorAll(".msg")].find((x) => +x.dataset.at > m.at);
     after ? log.insertBefore(el, after) : log.appendChild(el);
@@ -326,7 +352,11 @@ function openRoom(code) {
         if (b.bottom <= box.top + 8 || b.top >= box.bottom - 8) continue;
         m.expiresAt = now + READ_TTL; el.querySelector(".ttl").classList.remove("wait");
       }
-      if (now >= m.expiresAt) { r.messages.splice(i, 1); if (el) { el.classList.add("fading"); setTimeout(() => el.remove(), 400); } }
+      if (now >= m.expiresAt) {
+        r.messages.splice(i, 1);
+        if (el) { el.classList.add("fading"); setTimeout(() => el.remove(), 400); }
+        if (m.img) { if (viewerSrc === m.img) closeViewer(); setTimeout(() => URL.revokeObjectURL(m.img), 500); }
+      }
       else if (el) el.querySelector(".ttl").textContent = "⏱ " + left(m.expiresAt - now);
     }
   };
@@ -360,6 +390,7 @@ function openRoom(code) {
   r.chat = room.makeAction("chat");
   const history = room.makeAction("history");
   r.typing = room.makeAction("typing");
+  r.img = room.makeAction("img");
 
   room.ready.then(() => { r.ready = true; r.renderCount(); sys("เชื่อมต่อแล้ว · ส่งลิงก์ห้องให้เพื่อนเพื่อเริ่มคุย"); })
     .catch(() => sys("เชื่อมต่อ relay ไม่ได้ ลองรีเฟรชหน้า"));
@@ -379,7 +410,7 @@ function openRoom(code) {
     if (userId === r.myId) return;
     r.renderCount();
     const now = Date.now();
-    const list = r.messages.filter((m) => !m.expiresAt || m.expiresAt > now)
+    const list = r.messages.filter((m) => !m.img && (!m.expiresAt || m.expiresAt > now))
       .map(({ id, text, at, name, color }) => ({ id, text, at, name, color }));
     if (list.length) history.send(list, { target: peerId }).catch(() => {});
   });
@@ -406,6 +437,16 @@ function openRoom(code) {
       r.addMsg({ id: String(d.id).slice(0, 64), text, at: Math.min(Number(d.at) || now, now), expiresAt: null,
         name: safeName(d.name), color: safeColor(d.color), old: true });
     });
+  });
+  r.img.onMessage((data, { userId, metadata }) => {
+    if (!allowed(userId)) return;
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+    // รับเฉพาะ JPEG ขนาดไม่เกินกำหนด (ผู้ส่งแปลงเป็น JPEG เสมอ)
+    if (!bytes || bytes.length > MAX_IMG || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return;
+    const who = r.names.get(userId) || { name: "ไม่ทราบชื่อ", color: "#8a909c" };
+    const now = Date.now();
+    r.addMsg({ id: String(metadata?.id ?? crypto.randomUUID()).slice(0, 64), img: URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })),
+      at: now, expiresAt: null, name: who.name, color: who.color });
   });
   r.typing.onMessage((on, { userId }) => {
     clearTimeout(r.typers.get(userId));
@@ -449,7 +490,7 @@ function alertNew(r, m) {
   startBlink();
   if (opts.notify) {
     try { // ไม่ใส่เนื้อหาข้อความ กันคนอื่นเห็นบนหน้าจอล็อก
-      const n = new Notification(`${SITE} · #${roomLabel(r.code)}`, { body: `${m.name} ส่งข้อความใหม่`, tag: "room-" + r.code });
+      const n = new Notification(`${SITE} · #${roomLabel(r.code)}`, { body: `${m.name} ${m.img ? "ส่งรูปภาพ" : "ส่งข้อความใหม่"}`, tag: "room-" + r.code });
       n.onclick = () => { window.focus(); location.hash = r.code; n.close(); };
     } catch {}
   }
@@ -501,6 +542,7 @@ input.addEventListener("keydown", (e) => {
 $("form").onsubmit = (e) => {
   e.preventDefault();
   const r = rooms.get(active); if (!r?.chat) return;
+  if (pendingImg) sendPending();
   const text = clean(input.value); if (!text) return;
   const now = Date.now();
   mySent = mySent.filter((t) => now - t < RATE_WINDOW);
@@ -512,6 +554,72 @@ $("form").onsubmit = (e) => {
   input.value = ""; input.style.height = "44px"; send.disabled = true;
   stopTyping();
 };
+// ---------- รูปภาพ ----------
+let pendingImg = null, viewerSrc = null;
+function openViewer(src) { viewerSrc = src; $("viewer").querySelector("img").src = src; $("viewer").classList.remove("hidden"); }
+function closeViewer() { viewerSrc = null; $("viewer").classList.add("hidden"); $("viewer").querySelector("img").removeAttribute("src"); }
+$("viewer").onclick = closeViewer;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeViewer(); });
+
+// ย่อรูปและแปลงเป็น JPEG ใหม่ (ตัดข้อมูล EXIF เช่น ตำแหน่ง GPS ออก)
+async function compressImage(file) {
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch { throw new Error("เปิดไฟล์รูปนี้ไม่ได้"); }
+  for (const [maxSide, q] of [[1600, 0.82], [1280, 0.75], [1024, 0.68], [800, 0.6]]) {
+    const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
+    const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", q));
+    if (blob && blob.size <= MAX_IMG * 0.9) { src.close?.(); return blob; }
+  }
+  src.close?.(); throw new Error("รูปใหญ่เกินไป");
+}
+async function pickImage(file) {
+  if (!file || !file.type.startsWith("image/")) { toast("ส่งได้เฉพาะไฟล์รูปภาพ"); return; }
+  if (!rooms.get(active)?.img) return;
+  if (file.size > 40e6) { toast("ไฟล์ใหญ่เกินไป (เกิน 40 MB)"); return; }
+  try {
+    const blob = await compressImage(file);
+    clearPending();
+    pendingImg = { blob, url: URL.createObjectURL(blob) };
+    $("previewImg").src = pendingImg.url;
+    $("previewInfo").textContent = `ส่งรูปนี้ไหม? (${Math.round(blob.size / 1024)} KB)`;
+    $("preview").classList.remove("hidden"); $("previewSend").focus();
+  } catch (err) { toast(err.message); }
+}
+function clearPending() {
+  if (pendingImg) URL.revokeObjectURL(pendingImg.url);
+  pendingImg = null; $("preview").classList.add("hidden"); $("previewImg").removeAttribute("src");
+}
+async function sendPending() {
+  const r = rooms.get(active); if (!r?.img || !pendingImg) return;
+  const now = Date.now();
+  mySent = mySent.filter((t) => now - t < RATE_WINDOW);
+  if (mySent.length >= RATE_COUNT) { toast("ส่งเร็วเกินไป รอสักครู่นะ"); return; }
+  mySent.push(now);
+  const { blob } = pendingImg; const id = crypto.randomUUID();
+  clearPending();
+  const buf = await blob.arrayBuffer();
+  r.img.send(buf, { metadata: { id } }).catch(() => toast("ส่งรูปไม่สำเร็จ"));
+  r.addMsg({ id, img: URL.createObjectURL(blob), at: now, expiresAt: now + READ_TTL, name: me.name, color: me.color, mine: true });
+}
+$("attach").onclick = () => $("file").click();
+$("file").onchange = (e) => { pickImage(e.target.files[0]); e.target.value = ""; };
+$("previewSend").onclick = sendPending;
+$("previewCancel").onclick = clearPending;
+document.addEventListener("paste", (e) => {
+  if (!active || $("chat").classList.contains("hidden")) return;
+  const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  if (item) { e.preventDefault(); pickImage(item.getAsFile()); }
+});
+const chatEl = $("chat");
+chatEl.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); chatEl.classList.add("drag"); } });
+chatEl.addEventListener("dragleave", (e) => { if (!chatEl.contains(e.relatedTarget)) chatEl.classList.remove("drag"); });
+chatEl.addEventListener("drop", (e) => { e.preventDefault(); chatEl.classList.remove("drag"); pickImage(e.dataTransfer.files[0]); });
+
 $("rename").onclick = () => {
   const v = prompt("ชื่อใหม่ (ใช้กับทุกห้อง · เว้นว่าง = สุ่ม)", "");
   if (v === null) return;
