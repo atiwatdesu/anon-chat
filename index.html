@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>Anon Chat — แชทไม่ระบุตัวตน</title>
+<title>นินทาชาวบ้าน — แชทไม่ระบุตัวตน</title>
 <style>
   :root {
     --bg: #0f1115; --panel: #171a21; --line: #262a33; --text: #e6e8ec;
@@ -73,7 +73,7 @@
 
 <section id="home">
   <div class="card">
-    <h1>Anon Chat</h1>
+    <h1>นินทาชาวบ้าน</h1>
     <p>แชทแบบไม่ระบุตัวตน ไม่ต้องสมัคร ไม่เก็บข้อความ</p>
     <input id="nick" class="nick" placeholder="ตั้งชื่อเล่น (เว้นว่าง = สุ่มให้)" maxlength="20" autocomplete="off">
     <button class="btn primary" id="newRoom">สร้างห้องส่วนตัว</button>
@@ -185,7 +185,7 @@ async function startChat(roomId, nick) {
   $("home").classList.add("hidden");
   $("chat").classList.remove("hidden");
   $("roomName").textContent = "# " + roomId;
-  document.title = roomId + " — Anon Chat";
+  document.title = roomId + " — นินทาชาวบ้าน";
 
   const log = $("log"), input = $("input"), send = $("send");
   const seen = new Set(), messages = [], names = new Map(), typers = new Map(), rate = new Map();
