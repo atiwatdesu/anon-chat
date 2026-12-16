@@ -171,7 +171,26 @@
 <div id="toast"></div>
 
 <script type="module">
-import { joinRoom } from "./vendor/trystero.js";
+import { joinRoom, getRelaySockets } from "./vendor/trystero.js";
+
+// ---------- โหมดตรวจปัญหา: เปิดด้วย ?debug=1 ----------
+const DEBUG = new URLSearchParams(location.search).has("debug");
+const dbgLog = [];
+if (DEBUG) {
+  const push = (t) => { dbgLog.push(new Date().toLocaleTimeString() + " " + t); if (dbgLog.length > 40) dbgLog.shift(); };
+  for (const k of ["error", "warn", "log"]) { const o = console[k]; console[k] = (...a) => { push(k + ": " + a.map((x) => x instanceof Error ? x.message : typeof x === "object" ? (() => { try { return JSON.stringify(x); } catch { return String(x); } })() : String(x)).join(" ").slice(0, 300)); o.apply(console, a); }; }
+  addEventListener("error", (e) => push("onerror: " + e.message));
+  addEventListener("unhandledrejection", (e) => push("rejection: " + (e.reason?.message || e.reason)));
+  const box = document.createElement("pre");
+  box.style.cssText = "position:fixed;left:0;right:0;bottom:0;max-height:45vh;overflow:auto;margin:0;z-index:99;background:#000e;color:#9f9;font:11px/1.4 monospace;padding:8px;white-space:pre-wrap";
+  document.body.appendChild(box);
+  setInterval(() => {
+    let socks = {}; try { socks = getRelaySockets(); } catch (e) { socks = { err: String(e) }; }
+    const st = Object.entries(socks).map(([u, w]) => `${["CONNECTING", "OPEN", "CLOSING", "CLOSED"][w?.readyState] ?? w}  ${u}`);
+    const rs = [...(window.__rooms || new Map()).values()].map((r) => `room ${r.code}: ready=${r.ready} me=${r.myId?.slice(0, 8)} users=${JSON.stringify(Object.keys(r.room?.getUsers?.() || {}).map((x) => x.slice(0, 8)))} peers=${JSON.stringify(Object.keys(r.room?.getPeers?.() || {}).map((x) => x.slice(0, 8)))}`);
+    box.textContent = ["[relays " + st.length + "]", ...st, "", ...rs, "", "[log]", ...dbgLog].join("\n");
+  }, 1000);
+}
 
 const APP_ID = "atiwatdesu/anon-chat/v1";
 const SITE = "นินทาชาวบ้าน";
@@ -216,6 +235,7 @@ const lastNick = store.get(localStorage, "anon-nick") || "";
 
 // ---------- จัดการห้อง / แท็บ ----------
 const rooms = new Map(); // code -> room object
+window.__rooms = rooms;
 let active = null;       // code ของห้องที่ดูอยู่ หรือ null = หน้าแรก
 const saveOpen = () => store.set(sessionStorage, "anon-rooms", JSON.stringify([...rooms.keys()]));
 
