@@ -347,7 +347,8 @@ function openRoom(code) {
     const who = document.createElement("div"); who.className = "who"; who.style.color = m.color; who.textContent = m.name;
     const time = document.createElement("span"); time.className = "time"; time.textContent = fmt(m.at); who.appendChild(time);
     const t = document.createElement("span"); t.className = "ttl"; who.appendChild(t);
-    if (m.expiresAt) t.textContent = "⏱ " + left(m.expiresAt - Date.now()); else { t.classList.add("wait"); t.textContent = "• ยังไม่อ่าน"; }
+    if (m.expiresAt) t.textContent = "⏱ " + left(m.expiresAt - Date.now());
+    else { t.classList.add("wait"); t.textContent = m.mine ? "• ยังไม่มีใครอ่าน" : "• ยังไม่อ่าน"; }
     let body;
     if (m.img) {
       body = document.createElement("img"); body.alt = "รูปภาพ"; body.src = m.img;
@@ -368,15 +369,16 @@ function openRoom(code) {
   r.tick = (now) => {
     // "อ่านแล้ว" = เปิดห้องนี้อยู่ หน้าเว็บไม่ได้ถูกซ่อน และข้อความอยู่ในส่วนที่มองเห็นบนจอ
     const viewing = code === active && document.visibilityState === "visible";
-    const box = viewing ? log.getBoundingClientRect() : null;
+    const box = viewing ? log.getBoundingClientRect() : null, justRead = [];
     for (let i = r.messages.length - 1; i >= 0; i--) {
       const m = r.messages[i];
       const el = log.querySelector(`.msg[data-id="${CSS.escape(m.id)}"]`);
       if (!m.expiresAt) {
-        if (!viewing || !el) continue;
+        if (m.mine || !viewing || !el) continue; // ข้อความเรา: รอคนอื่นอ่านก่อน
         const b = el.getBoundingClientRect();
         if (b.bottom <= box.top + 8 || b.top >= box.bottom - 8) continue;
         m.expiresAt = now + READ_TTL; el.querySelector(".ttl").classList.remove("wait");
+        justRead.push(m.id);
       }
       if (now >= m.expiresAt) {
         r.messages.splice(i, 1);
@@ -385,6 +387,7 @@ function openRoom(code) {
       }
       else if (el) el.querySelector(".ttl").textContent = "⏱ " + left(m.expiresAt - now);
     }
+    if (justRead.length && r.readAct) r.readAct.send(justRead).catch(() => {}); // บอกผู้ส่งว่าอ่านแล้ว
   };
   r.renderTyping = () => {
     if (code !== active) return;
@@ -394,6 +397,10 @@ function openRoom(code) {
   r.renderCount = () => {
     if (code !== active) return;
     if (!r.ready) { $("online").textContent = "กำลังเชื่อมต่อ…"; $("online").style.removeProperty("--dot"); return; }
+    const st = Object.values(relayStatus());
+    if (st.length && !st.some(Boolean)) { // ต่อ relay ไม่ได้สักตัว = ปัญหาที่เครือข่าย
+      $("online").textContent = "⚠ เครือข่ายนี้ต่อเซิร์ฟเวอร์ไม่ได้"; $("online").style.setProperty("--dot", "#f87171"); return;
+    }
     const others = Object.keys(r.room.getUsers()).filter((id) => id !== r.myId).length;
     $("online").textContent = (others + 1) + " คนออนไลน์";
     $("online").style.setProperty("--dot", "#4ade80");
@@ -417,6 +424,16 @@ function openRoom(code) {
   const history = room.makeAction("history");
   r.typing = room.makeAction("typing");
   r.img = room.makeAction("img");
+  r.readAct = room.makeAction("read");
+  r.readAct.onMessage((ids) => { // มีคนอ่านข้อความเราแล้ว: เริ่มนับ 15 วิ
+    if (!Array.isArray(ids)) return;
+    const now = Date.now();
+    for (const m of r.messages) if (m.mine && !m.expiresAt && ids.includes(m.id)) {
+      m.expiresAt = now + READ_TTL;
+      log.querySelector(`.msg[data-id="${CSS.escape(m.id)}"] .ttl`)?.classList.remove("wait");
+    }
+    r.tick(now);
+  });
 
   room.ready.then(() => { r.ready = true; r.renderCount(); sys("เชื่อมต่อแล้ว · ส่งลิงก์ห้องให้เพื่อนเพื่อเริ่มคุย"); })
     .catch(() => sys("เชื่อมต่อ relay ไม่ได้ ลองรีเฟรชหน้า"));
@@ -484,6 +501,7 @@ function openRoom(code) {
 }
 
 setInterval(() => { const now = Date.now(); rooms.forEach((r) => r.tick(now)); }, 500);
+setInterval(() => rooms.get(active)?.renderCount?.(), 3000);
 
 // ---------- แจ้งเตือนข้อความใหม่ ----------
 let baseTitle = SITE, blinkTimer = null, actx = null, lastBeep = 0;
@@ -521,8 +539,13 @@ function alertNew(r, m) {
     } catch {}
   }
 }
+// กลับมาเปิดหน้า หรือเน็ตกลับมา: ขอข้อความที่พลาดไประหว่างที่มือถือปิดจอ
+const resyncAll = () => rooms.forEach((r) => r.room?.resync?.());
+addEventListener("online", resyncAll);
+addEventListener("pageshow", (e) => { if (e.persisted) resyncAll(); });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  resyncAll();
   stopBlink();
   const r = rooms.get(active); if (r) { r.unread = 0; renderTabs(); }
 });
@@ -576,7 +599,7 @@ $("form").onsubmit = (e) => {
   mySent.push(now);
   const id = crypto.randomUUID();
   r.chat.send({ id, text }).catch(() => {});
-  r.addMsg({ id, text, at: now, expiresAt: now + READ_TTL, name: me.name, color: me.color, mine: true }); // ของเราเอง = อ่านแล้วตอนส่ง
+  r.addMsg({ id, text, at: now, expiresAt: null, name: me.name, color: me.color, mine: true }); // ของเรา: เริ่มนับเมื่อมีคนอ่าน
   input.value = ""; input.style.height = "44px"; send.disabled = true;
   stopTyping();
 };
@@ -630,7 +653,7 @@ async function sendPending() {
   clearPending();
   const buf = await blob.arrayBuffer();
   r.img.send(buf, { metadata: { id } }).catch(() => toast("ส่งรูปไม่สำเร็จ"));
-  r.addMsg({ id, img: URL.createObjectURL(blob), at: now, expiresAt: now + READ_TTL, name: me.name, color: me.color, mine: true });
+  r.addMsg({ id, img: URL.createObjectURL(blob), at: now, expiresAt: null, name: me.name, color: me.color, mine: true });
 }
 $("attach").onclick = () => $("file").click();
 $("file").onchange = (e) => { pickImage(e.target.files[0]); e.target.value = ""; };

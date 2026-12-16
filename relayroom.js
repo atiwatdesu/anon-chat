@@ -94,6 +94,8 @@ export function joinRoom({ appId, password, relays }, roomId) {
     if (msg.t === "bye") { drop(pk); return; }
     const isNew = touch(pk, msg.p);
     if (msg.t === "hi" || (isNew && msg.t !== "beat")) setTimeout(() => sendBeat(), 300 + Math.random() * 1200); // ให้คนใหม่รู้จักเรา
+    // คนเดิมกลับมา (เช่น มือถือเพิ่งเปิดจอ) ขอข้อมูลใหม่: แจ้งแอปเหมือนเพิ่งเข้าห้อง จะได้ส่งข้อความที่พลาดไปให้
+    if (msg.t === "hi" && !isNew) joinH.forEach((h) => h({ userId: pk, peerId: pk, rejoin: true }));
     if (msg.t === "act") {
       if (msg.to && msg.to !== me) return;
       const data = msg.b ? unb64(msg.d).buffer : msg.d;
@@ -131,6 +133,8 @@ export function joinRoom({ appId, password, relays }, roomId) {
   return {
     ready,
     getSelf: async () => ({ userId: me, peerId: me }),
+    // ประกาศตัวใหม่ (ใช้ตอนกลับมาเปิดหน้า/เน็ตกลับมา) ให้คนอื่นส่งข้อความที่ค้างอยู่มาให้
+    resync: () => ready.then(() => sendBeat("hi")).catch(() => {}),
     getUsers: () => Object.fromEntries([...users.keys()].map((k) => [k, {}])),
     onUserJoin: (h) => { joinH.push(h); },
     onUserLeave: (h) => { leaveH.push(h); },
