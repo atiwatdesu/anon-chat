@@ -28,6 +28,8 @@
   input, textarea { font: inherit; color: var(--text); background: var(--panel);
     border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; outline: none; }
   input:focus, textarea:focus { border-color: var(--accent); }
+  .nick { display: block; width: 100%; margin-bottom: 12px; text-align: center; }
+  #joinScreen { min-height: 100%; display: grid; place-items: center; padding: 24px; }
   .note { font-size: 12.5px; color: var(--muted); margin-top: 26px; }
 
   #chat { height: 100dvh; display: flex; flex-direction: column; }
@@ -48,6 +50,10 @@
   .msg.me { align-self: flex-end; background: var(--me); }
   .msg .who { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
   .msg .time { font-size: 11px; color: var(--muted); margin-left: 6px; font-weight: 400; }
+  .msg .ttl { font-size: 11px; color: #fbbf24; margin-left: 6px; font-weight: 400; }
+  .msg { transition: opacity .4s; } .msg.fading { opacity: 0; }
+  #ttl { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 0 6px; height: 44px; cursor: pointer; }
   .sys { align-self: center; color: var(--muted); font-size: 12.5px; padding: 2px 0; text-align: center; }
 
   #typing { height: 20px; padding: 0 16px; color: var(--muted); font-size: 12.5px; }
@@ -69,6 +75,7 @@
   <div class="card">
     <h1>Anon Chat</h1>
     <p>แชทแบบไม่ระบุตัวตน ไม่ต้องสมัคร ไม่เก็บข้อความ</p>
+    <input id="nick" class="nick" placeholder="ตั้งชื่อเล่น (เว้นว่าง = สุ่มให้)" maxlength="20" autocomplete="off">
     <button class="btn primary" id="newRoom">สร้างห้องส่วนตัว</button>
     <button class="btn ghost" id="lobby">เข้าห้องรวม (lobby)</button>
     <div class="join-row">
@@ -79,17 +86,34 @@
   </div>
 </section>
 
+<section id="joinScreen" class="hidden">
+  <div class="card">
+    <h1 id="joinTitle"></h1>
+    <p>ตั้งชื่อก่อนเข้าห้อง หรือเว้นว่างไว้ให้ระบบสุ่ม</p>
+    <input id="nick2" class="nick" placeholder="ชื่อเล่นของคุณ" maxlength="20" autocomplete="off">
+    <button class="btn primary" id="enter">เข้าห้อง</button>
+    <button class="btn ghost" id="backHome">กลับหน้าแรก</button>
+  </div>
+</section>
+
 <section id="chat" class="hidden">
   <header>
     <span class="room" id="roomName" title="กลับหน้าแรก"></span>
     <span class="online" id="online">กำลังเชื่อมต่อ…</span>
     <span class="sp"></span>
     <button class="icon-btn" id="copy">แชร์ลิงก์</button>
-    <button class="icon-btn" id="rename">สุ่มชื่อ</button>
+    <button class="icon-btn" id="rename">เปลี่ยนชื่อ</button>
   </header>
   <div id="log" aria-live="polite"></div>
   <div id="typing"></div>
   <form id="form">
+    <select id="ttl" title="ข้อความของคุณจะหายอัตโนมัติหลังจาก…">
+      <option value="30000">⏱ 30 วิ</option>
+      <option value="60000">⏱ 1 นาที</option>
+      <option value="300000" selected>⏱ 5 นาที</option>
+      <option value="3600000">⏱ 1 ชม.</option>
+      <option value="0">ไม่หาย</option>
+    </select>
     <textarea id="input" placeholder="พิมพ์ข้อความ…" maxlength="500" rows="1"></textarea>
     <button id="send" disabled>ส่ง</button>
   </form>
@@ -101,6 +125,7 @@
 import { joinRoom } from "./vendor/trystero.js";
 
 const APP_ID = "atiwatdesu/anon-chat/v1";
+const MAX_TTL = 24 * 3600 * 1000;
 const MAX_LEN = 500, HISTORY = 50, RATE_COUNT = 5, RATE_WINDOW = 5000;
 const ROOM_RE = /^[a-z0-9-]{1,32}$/;
 const ANIMALS = ["แมว", "หมา", "นกฮูก", "เพนกวิน", "แพนด้า", "จิ้งจอก", "กระต่าย", "หมีขาว",
@@ -119,7 +144,15 @@ const safeColor = (c) => COLORS.includes(c) ? c : "#8a909c";
 const safeName = (n) => clean(String(n ?? "")).slice(0, 24) || "ไม่ทราบชื่อ";
 
 // ---------- หน้าแรก ----------
-const go = (room) => { location.hash = room; };
+// ชื่อที่ตั้งไว้ล่าสุด (จำไว้ในเบราว์เซอร์นี้เท่านั้น)
+const savedNick = (() => { try { return localStorage.getItem("anon-nick") || ""; } catch { return ""; } })();
+$("nick").value = savedNick; $("nick2").value = savedNick;
+const saveNick = (v) => { try { v ? localStorage.setItem("anon-nick", v) : localStorage.removeItem("anon-nick"); } catch {} };
+const go = (room) => {
+  const n = clean($("nick").value).slice(0, 20); saveNick(n);
+  try { sessionStorage.setItem("anon-enter", JSON.stringify({ room, nick: n })); } catch {}
+  location.hash = room;
+};
 $("newRoom").onclick = () => go(randCode());
 $("lobby").onclick = () => go("lobby");
 const joinCode = () => { const c = $("code").value.trim().toLowerCase();
@@ -130,10 +163,25 @@ $("roomName").onclick = () => { location.hash = ""; };
 window.addEventListener("hashchange", () => location.reload());
 
 const roomId = decodeURIComponent(location.hash.slice(1)).toLowerCase();
-if (ROOM_RE.test(roomId)) startChat(roomId);
+if (ROOM_RE.test(roomId)) {
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem("anon-enter") || "null"); sessionStorage.removeItem("anon-enter"); } catch {}
+  if (pending && pending.room === roomId) startChat(roomId, pending.nick);
+  else {
+    // เปิดจากลิงก์ที่เพื่อนส่งมา: ถามชื่อก่อน
+    $("home").classList.add("hidden"); $("joinScreen").classList.remove("hidden");
+    $("joinTitle").textContent = "# " + roomId;
+    const enter = () => { const n = clean($("nick2").value).slice(0, 20); saveNick(n);
+      $("joinScreen").classList.add("hidden"); startChat(roomId, n); };
+    $("enter").onclick = enter;
+    $("nick2").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) enter(); };
+    $("backHome").onclick = () => { location.hash = ""; };
+    $("nick2").focus();
+  }
+}
 
 // ---------- หน้าแชท ----------
-async function startChat(roomId) {
+async function startChat(roomId, nick) {
   $("home").classList.add("hidden");
   $("chat").classList.remove("hidden");
   $("roomName").textContent = "# " + roomId;
@@ -142,6 +190,7 @@ async function startChat(roomId) {
   const log = $("log"), input = $("input"), send = $("send");
   const seen = new Set(), messages = [], names = new Map(), typers = new Map(), rate = new Map();
   let me = randomProfile();
+  if (nick) me.name = nick;
 
   const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const fmt = (t) => new Date(t).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
@@ -153,13 +202,14 @@ async function startChat(roomId) {
     who.className = "who"; who.style.color = m.color; who.textContent = m.name;
     const time = document.createElement("span"); time.className = "time"; time.textContent = fmt(m.at);
     who.appendChild(time);
+    if (m.expiresAt) { const t = document.createElement("span"); t.className = "ttl"; who.appendChild(t); }
     const body = document.createElement("div"); body.textContent = m.text; // textContent กัน XSS
     el.append(who, body);
-    el.dataset.at = m.at;
+    el.dataset.at = m.at; el.dataset.id = m.id;
     return el;
   }
   function addMsg(m) {
-    if (seen.has(m.id)) return;
+    if (seen.has(m.id) || (m.expiresAt && m.expiresAt <= Date.now())) return;
     seen.add(m.id);
     messages.push(m); messages.sort((a, b) => a.at - b.at);
     if (messages.length > HISTORY) messages.shift();
@@ -169,6 +219,7 @@ async function startChat(roomId) {
     const after = [...log.querySelectorAll(".msg")].find((x) => +x.dataset.at > m.at);
     after ? log.insertBefore(el, after) : log.appendChild(el);
     if (stick) log.scrollTop = log.scrollHeight;
+    if (m.expiresAt) tick();
   }
   function addSys(t) {
     const el = document.createElement("div"); el.className = "sys"; el.textContent = t;
@@ -184,6 +235,27 @@ async function startChat(roomId) {
     if (arr.length >= RATE_COUNT) { rate.set(userId, arr); return false; }
     arr.push(now); rate.set(userId, arr); return true;
   }
+
+  // ---------- ข้อความหายอัตโนมัติ ----------
+  const left = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000));
+    return s >= 3600 ? `${Math.floor(s / 3600)} ชม.` : s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${s} วิ`; };
+  function tick() {
+    const now = Date.now();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]; if (!m.expiresAt) continue;
+      const el = log.querySelector(`.msg[data-id="${CSS.escape(m.id)}"]`);
+      if (now >= m.expiresAt) {
+        messages.splice(i, 1);
+        if (el) { el.classList.add("fading"); setTimeout(() => el.remove(), 400); }
+      } else if (el) el.querySelector(".ttl").textContent = "⏱ " + left(m.expiresAt - now);
+    }
+  }
+  setInterval(tick, 1000);
+  const ttlSel = $("ttl");
+  try { const v = localStorage.getItem("anon-ttl"); if (v !== null && [...ttlSel.options].some((o) => o.value === v)) ttlSel.value = v; } catch {}
+  ttlSel.onchange = () => { try { localStorage.setItem("anon-ttl", ttlSel.value); } catch {}
+    toast(ttlSel.value === "0" ? "ข้อความใหม่ของคุณจะไม่หาย" : `ข้อความใหม่ของคุณจะหายใน ${ttlSel.selectedOptions[0].text.replace("⏱ ", "")}`); };
+  const ttlFrom = (v, now) => { const n = Math.min(Math.max(Number(v) || 0, 0), MAX_TTL); return n ? now + n : null; };
 
   addSys(`คุณคือ ${me.name}`);
 
@@ -224,7 +296,10 @@ async function startChat(roomId) {
     if (userId === myId) return;
     updateCount();
     // ส่งข้อความย้อนหลังให้คนที่เพิ่งเข้ามา
-    if (messages.length) history.send(messages.map(({ mine, ...m }) => m), { target: peerId }).catch(() => {});
+    const now = Date.now();
+    const list = messages.filter((m) => !m.expiresAt || m.expiresAt > now)
+      .map(({ mine, expiresAt, ...m }) => ({ ...m, ttl: expiresAt ? expiresAt - now : 0 }));
+    if (list.length) history.send(list, { target: peerId }).catch(() => {});
   });
   room.onUserLeave(({ userId }) => {
     const n = names.get(userId);
@@ -238,7 +313,8 @@ async function startChat(roomId) {
     const text = clean(d.text); if (!text) return;
     const who = names.get(userId) || { name: "ไม่ทราบชื่อ", color: "#8a909c" };
     typers.delete(userId); renderTyping();
-    addMsg({ id: String(d.id).slice(0, 64), text, at: Date.now(), name: who.name, color: who.color });
+    const now = Date.now();
+    addMsg({ id: String(d.id).slice(0, 64), text, at: now, expiresAt: ttlFrom(d.ttl, now), name: who.name, color: who.color });
   });
   history.onMessage((list) => {
     if (!Array.isArray(list)) return;
@@ -246,7 +322,7 @@ async function startChat(roomId) {
     list.slice(-HISTORY).forEach((d) => {
       const text = clean(d?.text); if (!text || !d.id) return;
       const at = Math.min(Number(d.at) || now, now);
-      addMsg({ id: String(d.id).slice(0, 64), text, at, name: safeName(d.name), color: safeColor(d.color) });
+      addMsg({ id: String(d.id).slice(0, 64), text, at, expiresAt: ttlFrom(d.ttl, now), name: safeName(d.name), color: safeColor(d.color) });
     });
   });
   typing.onMessage((on, { userId }) => {
@@ -276,13 +352,18 @@ async function startChat(roomId) {
     if (mySent.length >= RATE_COUNT) { toast("ส่งเร็วเกินไป รอสักครู่นะ"); return; }
     mySent.push(now);
     const id = crypto.randomUUID();
-    chat.send({ id, text }).catch(() => {});
-    addMsg({ id, text, at: now, name: me.name, color: me.color, mine: true });
+    const ttl = Number(ttlSel.value) || 0;
+    chat.send({ id, text, ttl }).catch(() => {});
+    addMsg({ id, text, at: now, expiresAt: ttl ? now + ttl : null, name: me.name, color: me.color, mine: true });
     input.value = ""; input.style.height = "44px"; send.disabled = true;
     typingOn = false; typing.send(false).catch(() => {});
   };
   $("rename").onclick = () => {
-    me = randomProfile(); profile.set(me);
+    const v = prompt("ชื่อใหม่ (เว้นว่าง = สุ่ม)", "");
+    if (v === null) return;
+    const n = clean(v).slice(0, 20);
+    me = { ...me, name: n || randomProfile().name }; profile.set(me);
+    if (n) saveNick(n);
     addSys(`คุณเปลี่ยนชื่อเป็น ${me.name}`);
   };
   $("copy").onclick = async () => {
