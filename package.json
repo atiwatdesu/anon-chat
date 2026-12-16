@@ -1,0 +1,16 @@
+{
+  "name": "anon-chat",
+  "version": "1.0.0",
+  "description": "เว็บแชทไม่ระบุตัวตน แบบเรียลไทม์ ไม่เก็บข้อความถาวร",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "socket.io": "^4.8.0"
+  }
+}
