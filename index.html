@@ -184,6 +184,20 @@ if (DEBUG) {
   const box = document.createElement("pre");
   box.style.cssText = "position:fixed;left:0;right:0;bottom:0;max-height:45vh;overflow:auto;margin:0;z-index:99;background:#000e;color:#9f9;font:11px/1.4 monospace;padding:8px;white-space:pre-wrap";
   document.body.appendChild(box);
+  // ทดสอบ WebRTC ในเครื่อง: ต่อ 2 connection หากันเอง และดูว่าได้ candidate แบบไหน
+  (async () => {
+    try {
+      const cfg = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+      const a = new RTCPeerConnection(cfg), b = new RTCPeerConnection(cfg), types = new Set();
+      a.onicecandidate = (e) => { if (e.candidate) { types.add(e.candidate.type || e.candidate.candidate.split(" typ ")[1]?.split(" ")[0]); b.addIceCandidate(e.candidate); } };
+      b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
+      const ch = a.createDataChannel("t");
+      const opened = new Promise((res) => { ch.onopen = () => res("OPEN"); setTimeout(() => res("TIMEOUT"), 8000); });
+      await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+      push("webrtc loopback: " + await opened + " candidates=" + [...types].join(","));
+    } catch (e) { push("webrtc error: " + e.message); }
+  })();
   setInterval(() => {
     let socks = {}; try { socks = getRelaySockets(); } catch (e) { socks = { err: String(e) }; }
     const st = Object.entries(socks).map(([u, w]) => `${["CONNECTING", "OPEN", "CLOSING", "CLOSED"][w?.readyState] ?? w}  ${u}`);
